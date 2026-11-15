@@ -23,8 +23,8 @@ private func formTarget(_ options: [AgentFormOption]) -> AgentCardTarget {
 }
 
 private func herdrTarget() -> AgentCardTarget {
-    let agent = HerdrAgentView(name: "reviewer", paneID: "w1:p4", status: .blocked,
-                               cwd: "/x/ribbon", opencodeSessionID: nil)
+    let agent = HerdrAgentView(name: "reviewer", paneID: "w1:p4", workspaceID: "w1",
+                               status: .blocked, cwd: "/x/ribbon", opencodeSessionID: nil)
     return AgentCardTarget(sessionID: "w1:p4",
                            requestID: "w1:p4",
                            shortName: "reviewer",

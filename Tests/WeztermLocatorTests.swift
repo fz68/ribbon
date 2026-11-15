@@ -260,6 +260,91 @@ private func processList(_ output: String) -> WeztermLocator.Runner {
         #expect(match.paneID == 6, "a herdr client pane is a jump target")
     }
 
+    // MARK: - herdr client pane
+
+    @Test func testLocateHerdrPaneIgnoresTheDirectory() throws {
+        // The agent's cwd (~/.ssh here) never equals the directory herdr was
+        // launched from, so only the command line can identify the client pane.
+        let stdout = panesData([
+            paneEntry(10, tabID: 3, cwd: "/Users/x/launch", active: true, cmdline: ["zsh"]),
+            paneEntry(5, tabID: 4, cwd: "/Users/x/launch", active: false,
+                      cmdline: ["/opt/homebrew/bin/herdr"]),
+        ])
+        let locator = WeztermLocator(runner: RunnerStub(stdout: stdout).run,
+                                     processRunner: noOpencodeProcesses,
+                                     isExecutable: { _ in true },
+                                     onPath: { "/fake/wezterm" })
+
+        #expect(locator.locateHerdrPane()?.paneID == 5,
+                "the herdr client pane is found regardless of its cwd")
+    }
+
+    @Test func testLocateHerdrPanePrefersTheActivePaneOnATie() throws {
+        let stdout = panesData([
+            paneEntry(4, tabID: 2, cwd: "/Users/x/a", active: false,
+                      cmdline: ["/usr/local/bin/herdr"]),
+            paneEntry(9, tabID: 2, cwd: "/Users/x/b", active: true,
+                      cmdline: ["/usr/local/bin/herdr"]),
+        ])
+        let locator = WeztermLocator(runner: RunnerStub(stdout: stdout).run,
+                                     processRunner: noOpencodeProcesses,
+                                     isExecutable: { _ in true },
+                                     onPath: { "/fake/wezterm" })
+
+        #expect(locator.locateHerdrPane()?.paneID == 9,
+                "the active client pane wins between herdr panes")
+    }
+
+    @Test func testLocateHerdrPaneIsNilWithoutAClient() throws {
+        let stdout = panesData([
+            paneEntry(5, tabID: 1, cwd: "/Users/x/repo", active: true, cmdline: ["zsh"]),
+            paneEntry(6, tabID: 2, cwd: "/Users/x/repo", active: true,
+                      cmdline: ["/Users/x/herdr-notes/zsh"]),
+        ])
+        let locator = WeztermLocator(runner: RunnerStub(stdout: stdout).run,
+                                     processRunner: noOpencodeProcesses,
+                                     isExecutable: { _ in true },
+                                     onPath: { "/fake/wezterm" })
+
+        #expect(locator.locateHerdrPane() == nil,
+                "a path containing herdr is not the herdr binary")
+    }
+
+    @Test func testLocateHerdrPaneFindsTheTTYDoorWithoutCmdline() throws {
+        // The live build sends no cmdline at all, so the tty hosting herdr is
+        // the only thing that can identify the client pane.
+        let stdout = panesData([
+            paneEntry(10, tabID: 3, cwd: "/Users/x/repo", active: true, tty: "/dev/ttys000"),
+            paneEntry(5, tabID: 4, cwd: "/Users/x/launch", active: false, tty: "/dev/ttys005"),
+        ])
+        let locator = WeztermLocator(runner: RunnerStub(stdout: stdout).run,
+                                     processRunner: processList("ttys005  herdr\n"),
+                                     isExecutable: { _ in true },
+                                     onPath: { "/fake/wezterm" })
+
+        #expect(locator.locateHerdrPane()?.paneID == 5,
+                "a pane whose tty hosts herdr is the client pane without a cmdline")
+    }
+
+    @Test func testLocateHerdrPaneIsNilWhenNoTTYHostsHerdr() throws {
+        // Same cmdline-less panes as above: with no herdr row both doors are
+        // empty, so the jump must not guess.
+        let stdout = panesData([
+            paneEntry(10, tabID: 3, cwd: "/Users/x/repo", active: true, tty: "/dev/ttys000"),
+            paneEntry(5, tabID: 4, cwd: "/Users/x/launch", active: false, tty: "/dev/ttys005"),
+        ])
+        let locator = WeztermLocator(runner: RunnerStub(stdout: stdout).run,
+                                     processRunner: processList("""
+                                     ttys005  opencode -c
+                                     ??       /opt/homebrew/bin/herdr server
+                                     """),
+                                     isExecutable: { _ in true },
+                                     onPath: { "/fake/wezterm" })
+
+        #expect(locator.locateHerdrPane() == nil,
+                "no cmdline and no herdr on a tty means no client pane")
+    }
+
     // MARK: - tty stage
 
     @Test func testTTYHostingOpencodeOutranksAPlainPane() throws {
@@ -319,6 +404,18 @@ private func processList(_ output: String) -> WeztermLocator.Runner {
                                                       in: panes,
                                                       opencodeTties: tties))
         #expect(match.paneID == 5, "the pane whose tty hosts herdr wins")
+    }
+
+    @Test func testHerdrTtiesCollectOnlyTheInteractiveClient() {
+        let ps = """
+        ttys005  herdr
+        ttys006  /opt/homebrew/bin/opencode -c
+        ??       /opt/homebrew/bin/herdr server
+        ttys007  grep -i herdr
+        """
+        let tties = WeztermLocator.herdrTties(fromProcessList: ps)
+        #expect(tties == ["ttys005"],
+                "the interactive herdr client qualifies; opencode, the daemon and a grep do not")
     }
 
     @Test func testTTYNormalizationAcceptsBothForms() throws {

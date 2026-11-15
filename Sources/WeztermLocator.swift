@@ -75,7 +75,7 @@ struct WeztermPane: Equatable {
 ///
 /// Every method blocks while it spawns the CLI; callers run the locator on a
 /// background queue. Work is serialized on the locator's own queue and the pane
-/// list plus the opencode tty set are cached together for a couple of seconds,
+/// list plus the tty sets are cached together for a couple of seconds,
 /// so a card tap followed by a chip tap does not pay for two listings.
 ///
 /// Sendability: the mutable caches are touched only on `queue`, the log throttle
@@ -117,7 +117,10 @@ final class WeztermLocator: @unchecked Sendable {
 
     private let queue = DispatchQueue(label: "local.ribbon.wezterm")
     private var resolvedBinary: String?
-    private var cachedPanes: (panes: [WeztermPane], opencodeTties: Set<String>, at: Date)?
+    private var cachedPanes: (panes: [WeztermPane],
+                              opencodeTties: Set<String>,
+                              herdrTties: Set<String>,
+                              at: Date)?
 
     private let errorLog = ThrottledLogger()
 
@@ -200,16 +203,19 @@ final class WeztermLocator: @unchecked Sendable {
         !pane.tty.isEmpty && opencodeTties.contains(pane.tty)
     }
 
-    /// Parses `ps -axo tty=,command=` output into the terminals hosting opencode.
+    /// Parses `ps -axo tty=,command=` output into the terminals hosting one of
+    /// `executables`.
     ///
-    /// A row qualifies only when its command's executable is exactly `opencode`
-    /// or `herdr` and the row has a real tty. Both halves matter: the shared
-    /// daemon (`opencode serve --service`) has no tty and must not qualify, and a
-    /// command whose path merely contains an agent name (an editor, a grep) is
-    /// not the binary. Rows are shaped `ttys004  opencode -c`, or
+    /// A row qualifies only when its command's executable is exactly one of
+    /// `executables` and the row has a real tty. Both halves matter: the shared
+    /// daemon (`opencode serve --service`, `herdr server`) has no tty and must
+    /// not qualify, and a command whose path merely contains a binary name (an
+    /// editor, a grep) is not the binary. Rows are shaped
+    /// `ttys004  opencode -c`, or
     /// `??       /path/opencode serve --service` for a process with no
     /// controlling terminal.
-    static func opencodeTties(fromProcessList output: String) -> Set<String> {
+    static func tties(fromProcessList output: String,
+                      executables: Set<String>) -> Set<String> {
         var tties: Set<String> = []
         for line in output.split(whereSeparator: \.isNewline) {
             let fields = line.split(maxSplits: 1,
@@ -222,12 +228,22 @@ final class WeztermLocator: @unchecked Sendable {
             guard let executable = command.split(whereSeparator: \.isWhitespace).first else {
                 continue
             }
-            guard agentBinaryNames.contains((String(executable) as NSString).lastPathComponent) else {
+            guard executables.contains((String(executable) as NSString).lastPathComponent) else {
                 continue
             }
             tties.insert(tty)
         }
         return tties
+    }
+
+    /// The terminals hosting an agent binary the chip can jump to.
+    static func opencodeTties(fromProcessList output: String) -> Set<String> {
+        tties(fromProcessList: output, executables: agentBinaryNames)
+    }
+
+    /// The terminals hosting the herdr client, for the herdr door.
+    static func herdrTties(fromProcessList output: String) -> Set<String> {
+        tties(fromProcessList: output, executables: ["herdr"])
     }
 
     /// Active panes first, then the smallest pane id.
@@ -247,21 +263,32 @@ final class WeztermLocator: @unchecked Sendable {
 
     /// Lists the panes once per `cacheLifetime` and applies the ladder.
     ///
-    /// The pane list and the opencode tty set are one cache entry: they are
-    /// collected together because the ladder needs both. Blocking: spawns the
-    /// CLI (and `ps`) on the locator queue.
+    /// The pane list and the tty sets are one cache entry: they are collected
+    /// together because the ladders need both. Blocking: spawns the CLI (and
+    /// `ps`) on the locator queue.
     func locatePane(directory: String) -> WeztermPane? {
         queue.sync {
-            if let cached = cachedPanes,
-               now().timeIntervalSince(cached.at) < Self.cacheLifetime {
-                return Self.match(directory: directory,
-                                  in: cached.panes,
-                                  opencodeTties: cached.opencodeTties)
-            }
-            guard let panes = listPanes() else { return nil }
-            let tties = collectOpencodeTties()
-            cachedPanes = (panes, tties, now())
-            return Self.match(directory: directory, in: panes, opencodeTties: tties)
+            guard let cached = panes() else { return nil }
+            return Self.match(directory: directory,
+                              in: cached.panes,
+                              opencodeTties: cached.opencodeTties)
+        }
+    }
+
+    /// The WezTerm pane running the herdr client, ignoring cwd: a herdr agent's
+    /// cwd is the agent pane inside herdr, never the client pane's cwd.
+    ///
+    /// Two doors, mirroring the opencode ladder: the pane's `cmdline` names
+    /// `herdr`, or the pane's `tty_name` hosts a `herdr` process. The tty door
+    /// exists for WezTerm builds that omit `cmdline`; without it the jump falls
+    /// back to raising the app. Within a door the active pane wins.
+    func locateHerdrPane() -> WeztermPane? {
+        queue.sync {
+            guard let cached = panes() else { return nil }
+            return Self.best(cached.panes.filter { pane in
+                pane.cmdline.contains { ($0 as NSString).lastPathComponent == "herdr" }
+                    || (!pane.tty.isEmpty && cached.herdrTties.contains(pane.tty))
+            })
         }
     }
 
@@ -288,6 +315,20 @@ final class WeztermLocator: @unchecked Sendable {
 
     // MARK: - Plumbing
 
+    /// The pane list and both tty sets, from the cache when it is still fresh.
+    /// Runs on `queue`; blocking, because a miss spawns the CLI and one `ps`.
+    private func panes() -> (panes: [WeztermPane],
+                             opencodeTties: Set<String>,
+                             herdrTties: Set<String>)? {
+        if let cached = cachedPanes, now().timeIntervalSince(cached.at) < Self.cacheLifetime {
+            return (cached.panes, cached.opencodeTties, cached.herdrTties)
+        }
+        guard let listed = listPanes() else { return nil }
+        let tties = collectTties()
+        cachedPanes = (listed, tties.opencode, tties.herdr, now())
+        return (listed, tties.opencode, tties.herdr)
+    }
+
     private func listPanes() -> [WeztermPane]? {
         guard let binary = binaryPath() else {
             logThrottled("wezterm cli not found")
@@ -302,18 +343,20 @@ final class WeztermLocator: @unchecked Sendable {
         return WeztermPane.decode(data)
     }
 
-    /// The ttys hosting an interactive opencode, best effort.
+    /// The ttys hosting an interactive agent process, best effort, from one `ps`.
     ///
-    /// A failed or timed-out `ps` yields the empty set rather than failing the
-    /// jump: the ladder then degrades to the directory fallback, which is what
-    /// it did before this stage existed.
-    private func collectOpencodeTties() -> Set<String> {
+    /// A failed or timed-out `ps` yields two empty sets rather than failing the
+    /// jump: the opencode ladder then degrades to the directory fallback, which
+    /// is what it did before the tty stage existed, and the herdr door falls
+    /// back to `cmdline` alone.
+    private func collectTties() -> (opencode: Set<String>, herdr: Set<String>) {
         let result = processRunner(Self.psExecutable, Self.psArguments, Self.psTimeout)
         guard let data = ProcessRunner.output(result, label: "ps",
-                                               arguments: Self.psArguments,
-                                               throttle: errorLog) else { return [] }
-        guard let output = String(data: data, encoding: .utf8) else { return [] }
-        return Self.opencodeTties(fromProcessList: output)
+                                              arguments: Self.psArguments,
+                                              throttle: errorLog) else { return ([], []) }
+        guard let output = String(data: data, encoding: .utf8) else { return ([], []) }
+        return (Self.opencodeTties(fromProcessList: output),
+                Self.herdrTties(fromProcessList: output))
     }
 
     private func binaryPath() -> String? {

@@ -6,6 +6,8 @@ struct HerdrAgentView: Equatable, Sendable {
     /// stripped terminal title, else the pane id.
     let name: String
     let paneID: String
+    /// The workspace the pane belongs to; `workspace.focus` needs it.
+    let workspaceID: String
     let status: HerdrAgentStatus
     /// The directory the pane is in, preferring the foreground process's cwd.
     let cwd: String?
@@ -39,6 +41,7 @@ private func herdrView(from info: HerdrAgentInfo) -> HerdrAgentView? {
     }
     return HerdrAgentView(name: info.displayAgent ?? info.agent ?? info.terminalTitleStripped ?? info.paneID,
                           paneID: info.paneID,
+                          workspaceID: info.workspaceID,
                           status: info.agentStatus,
                           cwd: info.foregroundCwd ?? info.cwd,
                           opencodeSessionID: sessionID)
@@ -168,12 +171,19 @@ final class HerdrAgentBridge {
 
     /// Focuses one pane, fire and forget: a tap only needs the request sent, and
     /// a failure is logged without blocking the bar.
-    func focus(paneID: String) {
+    ///
+    /// `workspace.focus` goes first so herdr is showing the agent's workspace;
+    /// `agent.focus` alone can land on a pane in a tab the user cannot see.
+    func focus(workspaceID: String, paneID: String) {
         queue.async { [self] in
             guard running, let transport else { return }
-            let request = HerdrRequest.focus(paneID: paneID)
-            transport.request(request.line) { [weak self] result in
-                self?.logFocusFailure(result, paneID: paneID)
+            let workspace = HerdrRequest.workspaceFocus(workspaceID: workspaceID)
+            transport.request(workspace.line) { [weak self] result in
+                self?.logFocusFailure(result, workspaceID: workspaceID, paneID: paneID)
+            }
+            let agent = HerdrRequest.focus(paneID: paneID)
+            transport.request(agent.line) { [weak self] result in
+                self?.logFocusFailure(result, workspaceID: workspaceID, paneID: paneID)
             }
         }
     }
@@ -308,15 +318,17 @@ final class HerdrAgentBridge {
         }
     }
 
-    private func logFocusFailure(_ result: Result<String, HerdrTransportError>, paneID: String) {
+    private func logFocusFailure(_ result: Result<String, HerdrTransportError>,
+                                 workspaceID: String,
+                                 paneID: String) {
         guard case .failure(let error) = result else { return }
         switch error {
         case .api(let code, _):
-            log("herdr focus failed pane=\(paneID) code=\(code)")
-            Log.agent.error("herdr focus failed pane=\(paneID, privacy: .public) code=\(code, privacy: .public)")
+            log("herdr focus failed workspace=\(workspaceID) pane=\(paneID) code=\(code)")
+            Log.agent.error("herdr focus failed workspace=\(workspaceID, privacy: .public) pane=\(paneID, privacy: .public) code=\(code, privacy: .public)")
         case .transport(let reason):
-            log("herdr focus failed pane=\(paneID) (\(reason))")
-            Log.agent.error("herdr focus failed pane=\(paneID, privacy: .public)")
+            log("herdr focus failed workspace=\(workspaceID) pane=\(paneID) (\(reason))")
+            Log.agent.error("herdr focus failed workspace=\(workspaceID, privacy: .public) pane=\(paneID, privacy: .public)")
         }
     }
 

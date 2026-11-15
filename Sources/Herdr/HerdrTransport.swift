@@ -42,6 +42,12 @@ enum HerdrRequest {
         make(method: "agent.focus", params: ["target": paneID])
     }
 
+    /// Moves herdr to a workspace without touching tabs; the agent focus that
+    /// follows then lands on the right pane there.
+    static func workspaceFocus(workspaceID: String) -> (id: String, line: String) {
+        make(method: "workspace.focus", params: ["workspace_id": workspaceID])
+    }
+
     private static func make(method: String, params: [String: String]) -> (id: String, line: String) {
         let id = makeID()
         let envelope: [String: Any] = ["id": id, "method": method, "params": params]

@@ -265,23 +265,33 @@ extension TouchBarController {
         if let agent = target.herdrAgent {
             jumpToHerdrAgent(agent)
         } else {
-            performAgentJump(directory: target.directory)
+            routeOpencodeJump(sessionID: target.sessionID, directory: target.directory)
         }
         dismissAgentCard(reason: "jumped")
     }
 
     /// Chip-tap jump target; used when nothing is pending.
     func jumpToAgentTarget(_ target: AgentJumpTarget) {
-        performAgentJump(directory: target.directory)
+        routeOpencodeJump(sessionID: target.sessionID, directory: target.directory)
+    }
+
+    /// An opencode jump goes through herdr when that session lives in a herdr
+    /// pane; otherwise it is the plain WezTerm pane jump.
+    private func routeOpencodeJump(sessionID: String, directory: String) {
+        if let hosted = herdrDelta?.hostedOpencodeAgents.first(where: { $0.opencodeSessionID == sessionID }) {
+            jumpToHerdrAgent(hosted)
+        } else {
+            performAgentJump(directory: directory)
+        }
     }
 
     /// herdr jump: focus the agent's pane on the herdr side first, then bring
-    /// the matching WezTerm pane, or WezTerm itself, to the front.
+    /// the WezTerm pane, or WezTerm itself, to the front.
     func jumpToHerdrAgent(_ agent: HerdrAgentView) {
         // Focus is fire and forget on the bridge queue; the WezTerm lookup is
         // the slower half and runs on the jump queue below.
-        herdrBridge?.focus(paneID: agent.paneID)
-        performAgentJump(directory: agent.cwd ?? "")
+        herdrBridge?.focus(workspaceID: agent.workspaceID, paneID: agent.paneID)
+        jumpWezTerm { $0.locateHerdrPane() }
     }
 
     /// Looks up and activates the WezTerm pane for `directory`.
@@ -290,9 +300,15 @@ extension TouchBarController {
     /// only the app activation and the log line hop to main. The directory is
     /// never logged: it can contain private project names.
     private func performAgentJump(directory: String) {
+        jumpWezTerm { $0.locatePane(directory: directory) }
+    }
+
+    /// Shared jump plumbing: `locate` runs on the jump queue and the activation
+    /// plus the log line follow it.
+    private func jumpWezTerm(_ locate: @escaping (WeztermLocator) -> WeztermPane?) {
         agentJumpQueue.async { [weak self] in
             guard let self else { return }
-            let pane = self.weztermLocator.locatePane(directory: directory)
+            let pane = locate(self.weztermLocator)
             if let pane { self.weztermLocator.activate(pane: pane) }
             DispatchQueue.main.async { [weak self] in
                 guard let self, !self.didShutdown else { return }

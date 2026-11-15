@@ -197,6 +197,7 @@ private func requestObject(_ line: String) -> [String: Any]? {
                 "the name falls back from display_agent to agent")
         #expect(snapshot.agents.map(\.status) == [.done, .idle], "the statuses are kept")
         #expect(snapshot.agents.first?.cwd == "/repo/a", "the cwd is carried")
+        #expect(snapshot.agents.first?.workspaceID == "w1", "the workspace is carried")
         #expect(snapshot.agents.first?.opencodeSessionID == "ses_a",
                 "an opencode session id is exposed for the dedupe")
         #expect(snapshot.agents.last?.opencodeSessionID == nil,
@@ -344,14 +345,14 @@ private func requestObject(_ line: String) -> [String: Any]? {
         #expect(recorder.snapshots.last?.agents.count == 1, "the refreshed snapshot is published")
     }
 
-    @Test func testFocusSendsAgentFocusRequest() throws {
+    @Test func testFocusSendsWorkspaceThenAgentFocus() throws {
         let socket = try makeSocketFile()
         let transport = FakeHerdrTransport()
         transport.setResponder { line in
-            // The focus answer is a refusal in this test: a failed focus must be
-            // logged, not crash the bridge.
-            if line.contains("agent.focus") {
-                return .failure(.api(code: "agent_not_found", message: "agent target w8:p1 not found"))
+            // Both focus answers are refusals in this test: a failed focus must
+            // be logged, not crash the bridge.
+            if line.contains(".focus") {
+                return .failure(.api(code: "not_found", message: "focus target not found"))
             }
             return .success(envelope(for: line, agents: [agentJSON(paneID: "w8:p1", status: "idle")]))
         }
@@ -365,16 +366,28 @@ private func requestObject(_ line: String) -> [String: Any]? {
         defer { bridge.stop() }
         #expect(waitUntil { recorder.snapshots.last?.agents.count == 1 }, "the bridge is up")
 
-        bridge.focus(paneID: "w8:p1")
-        #expect(waitUntil { transport.requests.contains { $0.contains("agent.focus") } },
-                "the focus request is sent")
-        let focusLine = try #require(transport.requests.first { $0.contains("agent.focus") })
-        let object = try #require(requestObject(focusLine))
-        #expect(object["method"] as? String == "agent.focus", "the method is agent.focus")
-        let params = try #require(object["params"] as? [String: Any])
-        #expect(params["target"] as? String == "w8:p1", "the target is the pane id")
-        #expect((object["id"] as? String)?.hasPrefix("ribbon-") == true,
-                "the focus request carries a ribbon-prefixed id")
+        bridge.focus(workspaceID: "w2", paneID: "w8:p1")
+        #expect(waitUntil { transport.requests.filter { $0.contains(".focus") }.count == 2 },
+                "both focus requests are sent")
+        let focusLines = transport.requests.filter { $0.contains(".focus") }
+        #expect(focusLines.count == 2, "one request per focus call, no retries")
+
+        let workspaceObject = try #require(requestObject(focusLines[0]))
+        #expect(workspaceObject["method"] as? String == "workspace.focus",
+                "the workspace focus goes first")
+        let workspaceParams = try #require(workspaceObject["params"] as? [String: Any])
+        #expect(workspaceParams["workspace_id"] as? String == "w2",
+                "the workspace focus names the workspace")
+        #expect((workspaceObject["id"] as? String)?.hasPrefix("ribbon-") == true,
+                "the workspace request carries a ribbon-prefixed id")
+
+        let agentObject = try #require(requestObject(focusLines[1]))
+        #expect(agentObject["method"] as? String == "agent.focus",
+                "the agent focus follows the workspace focus")
+        let agentParams = try #require(agentObject["params"] as? [String: Any])
+        #expect(agentParams["target"] as? String == "w8:p1", "the target is the pane id")
+        #expect((agentObject["id"] as? String)?.hasPrefix("ribbon-") == true,
+                "the agent request carries a ribbon-prefixed id")
 
         // The bridge keeps working after the refused focus.
         #expect(waitUntil { transport.requests.contains { $0.contains("agent.list") } },

@@ -16,6 +16,10 @@ struct HerdrChipDelta: Equatable, Sendable {
     /// the snapshot's pane-id order, so the rotation does not reshuffle between
     /// polls.
     let jumpTargets: [HerdrAgentView]
+    /// opencode sessions herdr hosts: excluded from the counts (the opencode
+    /// backend already shows them) but kept for jump routing - a tap at one of
+    /// these sessions must focus the herdr pane, not just raise the terminal.
+    let hostedOpencodeAgents: [HerdrAgentView]
 }
 
 enum HerdrMerge {
@@ -26,10 +30,12 @@ enum HerdrMerge {
     /// agent without a session id is always kept - herdr is its only reporter.
     static func delta(from snapshot: HerdrSnapshot,
                       excludingOpencodeSessionIDs: Set<String>) -> HerdrChipDelta {
-        let agents = snapshot.agents.filter { agent in
-            guard let sessionID = agent.opencodeSessionID else { return true }
-            return !excludingOpencodeSessionIDs.contains(sessionID)
+        func isHosted(_ agent: HerdrAgentView) -> Bool {
+            guard let sessionID = agent.opencodeSessionID else { return false }
+            return excludingOpencodeSessionIDs.contains(sessionID)
         }
+        let hosted = snapshot.agents.filter(isHosted)
+        let agents = snapshot.agents.filter { !isHosted($0) }
         // Four filtered passes instead of one bucket loop: each bucket keeps the
         // snapshot's pane-id order, which is what makes the rotation stable.
         let blocked = agents.filter { $0.status == .blocked }
@@ -39,6 +45,7 @@ enum HerdrMerge {
         return HerdrChipDelta(workingCount: working.count,
                               blockedAgents: blocked,
                               hasDone: !done.isEmpty,
-                              jumpTargets: blocked + working + done + idle)
+                              jumpTargets: blocked + working + done + idle,
+                              hostedOpencodeAgents: hosted)
     }
 }

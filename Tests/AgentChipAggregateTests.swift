@@ -3,7 +3,7 @@ import Testing
 @testable import RibbonCore
 
 private func aggregateView(_ paneID: String, _ status: HerdrAgentStatus) -> HerdrAgentView {
-    HerdrAgentView(name: paneID, paneID: paneID, status: status, cwd: nil,
+    HerdrAgentView(name: paneID, paneID: paneID, workspaceID: "w1", status: status, cwd: nil,
                    opencodeSessionID: nil)
 }
 
@@ -25,7 +25,8 @@ private func aggregateDelta(blocked: Int = 0,
     return HerdrChipDelta(workingCount: workingViews.count,
                           blockedAgents: blockedViews,
                           hasDone: !doneViews.isEmpty,
-                          jumpTargets: blockedViews + workingViews + doneViews + idleViews)
+                          jumpTargets: blockedViews + workingViews + doneViews + idleViews,
+                          hostedOpencodeAgents: [])
 }
 
 /// One merge input pair and the chip state it must produce.
@@ -104,9 +105,7 @@ private let aggregateCases = [
                   opencode: .idle, herdr: aggregateDelta(idle: 2), expected: .idle),
 ]
 
-@Suite(.serialized) final class AgentChipAggregateTests {
-    init() { _ = TestBootstrap.tempRoot }
-
+@Suite final class AgentChipAggregateTests {
     @Test(arguments: aggregateCases)
     func testAggregateMatrix(_ testCase: AggregateCase) {
         let merged = AgentChipAggregate.chip(opencode: testCase.opencode, herdr: testCase.herdr)

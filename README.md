@@ -74,8 +74,12 @@ counts twice. The chip is visible while either backend has something to show.
   single question with two or three choices) opens the card instead, with its option labels in the
   three cells.
 - Tap while a herdr agent is blocked: a status-only card with the agent name and a single `Jump`
-  cell. `Jump` asks herdr to focus that agent's pane, then brings the matching WezTerm pane (or
-  WezTerm itself) forward. Ribbon never answers or interrupts a herdr agent.
+  cell. `Jump` asks herdr to focus that agent's workspace and pane, then brings the WezTerm pane
+  running the herdr client (or WezTerm itself) forward. Ribbon never answers or interrupts a herdr
+  agent.
+- Tap to jump at an opencode session that herdr hosts (opencode running inside a herdr pane): the
+  same herdr route runs instead of the plain terminal raise, so the workspace, the herdr pane and
+  the client's WezTerm pane all come forward.
 - Long-press (0.5 s) while a permission waits: skip to the next one. With nothing to approve, hold
   for 1.2 s to interrupt a session that is actually running; a waiting form does not block this.
 - A form with two or three choices on a single question can be answered from the bar: the card
@@ -377,7 +381,8 @@ nor distributed through the App Store.
 - The herdr backend is verified against herdr 0.9.5 (protocol 22) and the default
   `~/.config/herdr/herdr.sock` session socket; a non-default herdr session is not discovered. Its
   agent list is polled every 3 s, so chip changes can trail the terminal by up to that interval.
-  Ribbon never sends input to a herdr pane: the only request it makes is `agent.focus`.
+  Ribbon never sends input to a herdr pane: the only requests it makes are `workspace.focus` and
+  `agent.focus`, both on a chip or card jump.
 - Every chip is 56 pt wide so the row can be used by muscle memory. When the row outgrows the bar
   the chips compress evenly (down to 40 pt) and their names truncate, but they stay equal to each
   other; beyond roughly a dozen workspaces the row can still crowd the right cluster (a

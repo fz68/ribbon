@@ -5,9 +5,10 @@ import Testing
 private func view(_ paneID: String,
                   _ status: HerdrAgentStatus,
                   session: String? = nil,
-                  cwd: String? = nil) -> HerdrAgentView {
-    HerdrAgentView(name: paneID, paneID: paneID, status: status, cwd: cwd,
-                   opencodeSessionID: session)
+                  cwd: String? = nil,
+                  workspace: String = "w1") -> HerdrAgentView {
+    HerdrAgentView(name: paneID, paneID: paneID, workspaceID: workspace, status: status,
+                   cwd: cwd, opencodeSessionID: session)
 }
 
 private func snapshot(_ agents: [HerdrAgentView]) -> HerdrSnapshot {
@@ -90,6 +91,8 @@ struct HerdrBucketCase: Sendable, CustomTestStringConvertible {
                 "an unrelated session is not excluded")
         #expect(delta.jumpTargets.map(\.paneID) == ["w1:p2", "w1:p3"],
                 "the excluded agent is gone from the rotation")
+        #expect(delta.hostedOpencodeAgents.map(\.paneID) == ["w1:p1"],
+                "only the excluded session is hosted; ses_b is not")
     }
 
     @Test func testExcludingEveryAgentYieldsAnEmptyDelta() {
@@ -102,5 +105,31 @@ struct HerdrBucketCase: Sendable, CustomTestStringConvertible {
         #expect(delta.blockedAgents.isEmpty, "no blocked agent is left")
         #expect(!delta.hasDone, "no done agent is left")
         #expect(delta.jumpTargets.isEmpty, "nothing is left to jump to")
+        #expect(delta.hostedOpencodeAgents.map(\.paneID) == ["w1:p1", "w1:p2"],
+                "every hosted agent is kept for jump routing")
+    }
+
+    @Test func testHostedOpencodeAgentsKeepPaneOrderForRouting() {
+        // A tap at a session the opencode backend tracks must still be able to
+        // focus the herdr pane that hosts it, so the dropped agents are kept.
+        let current = snapshot([
+            view("w1:p1", .idle, session: "ses_a", workspace: "w2"),
+            view("w1:p2", .blocked, session: "ses_b"),
+            view("w1:p3", .working, session: "ses_a"),
+            view("w1:p4", .working, session: nil),
+            view("w1:p5", .done, session: "ses_c"),
+        ])
+        let delta = HerdrMerge.delta(from: current, excludingOpencodeSessionIDs: ["ses_a"])
+
+        #expect(delta.hostedOpencodeAgents.map(\.paneID) == ["w1:p1", "w1:p3"],
+                "hosted agents keep the snapshot's pane-id order")
+        #expect(delta.hostedOpencodeAgents.map(\.workspaceID) == ["w2", "w1"],
+                "the workspace travels with the hosted agent")
+        #expect(delta.hostedOpencodeAgents.allSatisfy { $0.opencodeSessionID == "ses_a" },
+                "only the dropped session is hosted")
+        #expect(delta.workingCount == 1, "a hosted agent is never counted as working")
+        #expect(delta.blockedAgents.map(\.paneID) == ["w1:p2"], "a hosted agent never blocks")
+        #expect(delta.jumpTargets.map(\.paneID) == ["w1:p2", "w1:p4", "w1:p5"],
+                "hosted agents stay out of the rotation")
     }
 }

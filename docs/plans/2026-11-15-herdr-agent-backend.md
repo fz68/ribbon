@@ -74,7 +74,7 @@ Status: P1 landed (poll + jump); P2 events subscription is future work
    AgentChipView (unchanged 56x24 paint) + AgentCardView (herdr kind)
         |
         v  tap
-   HerdrAgentBridge.focus(paneID:) first, then WeztermLocator
+   HerdrAgentBridge.focus(workspaceID:paneID:) first, then WeztermLocator
         |
         v
    wezterm cli activate-tab / activate-pane; NSRunningApplication activates WezTerm
@@ -131,6 +131,32 @@ Verification:
 - Manual: a herdr working/blocked/done agent changes the chip; a tap on a
   blocked agent opens the Jump card; Jump focuses the pane and raises WezTerm;
   toggling Herdr Agents starts and stops only the herdr side.
+
+### P1.1 - Routing an opencode tap through herdr
+
+The P1 jump had two holes, both verified live against herdr 0.9.5 (opencode
+running inside a herdr pane, which is the common setup):
+
+- Tap routing only knew two paths, and the opencode one never called the herdr
+  bridge. A session the opencode backend tracks therefore raised WezTerm but
+  never focused the herdr pane hosting it.
+- The WezTerm lookup matched cwd, and a herdr agent's cwd is the agent pane
+  inside herdr (~/.ssh, a repo), never the client pane's cwd (where herdr was
+  launched). The lookup returned nil and only the app came forward.
+
+Behavior:
+
+- `HerdrChipDelta.hostedOpencodeAgents` keeps the agents the opencode dedupe
+  drops. They stay out of the counts, the blocked card and the rotation; they
+  exist only so a tap can find the pane behind a tracked session.
+- An opencode jump (chip target or card identity) routes through the herdr jump
+  when the session is in that list, and stays the plain WezTerm jump otherwise.
+- The herdr jump sends `workspace.focus` with `workspace_id` first, then
+  `agent.focus` with `target`. Verified: `workspace.focus` moves the mux
+  without switching tabs, so the agent focus lands in a visible workspace.
+- The terminal half locates the client pane by command line (executable's last
+  path component == `herdr`), ignoring cwd, and raises it; no pane means the app
+  is raised, as before.
 
 ### P2 - Events subscription (future)
 
