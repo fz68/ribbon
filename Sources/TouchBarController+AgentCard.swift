@@ -317,7 +317,7 @@ extension TouchBarController {
                 } else {
                     log("agent jump app-only")
                 }
-                if #available(macOS 14, *) { Self.activateWezTerm() }
+                if #available(macOS 14, *) { terminalActivation() }
             }
         }
     }
@@ -326,8 +326,9 @@ extension TouchBarController {
     ///
     /// The bundle id is the installed app's. If activation is refused, fall back
     /// to asking the workspace to open the bundle, which also launches it.
+    /// internal for tests
     @available(macOS 14, *)
-    private static func activateWezTerm() {
+    static func activateWezTerm() {
         let bundleID = "com.github.wez.wezterm"
         let options: NSApplication.ActivationOptions = [.activateAllWindows]
         let activated = NSRunningApplication

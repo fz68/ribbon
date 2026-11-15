@@ -85,7 +85,13 @@ public final class TouchBarController: NSObject, NSTouchBarDelegate {
     /// both read the queue from it.
     var agentSnapshot: AgentSnapshot?
     /// WezTerm CLI lookup for jump-to-pane; its pane list is cached between taps.
-    let weztermLocator = WeztermLocator()
+    /// A var so a test can substitute a locator with stubbed runners.
+    var weztermLocator = WeztermLocator()
+    /// Raises the terminal app; replaceable so tests can assert a jump without
+    /// stealing the user's focus.
+    var terminalActivation: () -> Void = {
+        if #available(macOS 14, *) { TouchBarController.activateWezTerm() }
+    }
     /// Serial background queue for the blocking CLI spawns of a jump.
     let agentJumpQueue = DispatchQueue(label: "local.ribbon.agent-jump")
     let timeLabel = NSTextField(labelWithString: "")
