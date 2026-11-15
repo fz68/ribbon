@@ -180,9 +180,15 @@ final class WeztermLocator: @unchecked Sendable {
         return best(runsOpencode) ?? best(sameDirectory)
     }
 
-    /// The original door: the pane's command line names the opencode binary.
+    /// The binaries whose pane hosts an agent the chip can jump to.
+    ///
+    /// The herdr client is the second one: a herdr pane is a jump target even
+    /// when no opencode process is visible on its tty.
+    private static let agentBinaryNames: Set<String> = ["opencode", "herdr"]
+
+    /// The original door: the pane's command line names an agent binary.
     private static func runsOpencodeByCmdline(_ pane: WeztermPane) -> Bool {
-        pane.cmdline.contains { ($0 as NSString).lastPathComponent == "opencode" }
+        pane.cmdline.contains { agentBinaryNames.contains(($0 as NSString).lastPathComponent) }
     }
 
     /// The door that works without `cmdline`: the pane's tty hosts opencode.
@@ -197,10 +203,10 @@ final class WeztermLocator: @unchecked Sendable {
     /// Parses `ps -axo tty=,command=` output into the terminals hosting opencode.
     ///
     /// A row qualifies only when its command's executable is exactly `opencode`
-    /// and the row has a real tty. Both halves matter: the shared daemon
-    /// (`opencode serve --service`) has no tty and must not qualify, and a
-    /// command whose path merely contains "opencode" (an editor, a grep) is not
-    /// the binary. Rows are shaped `ttys004  opencode -c`, or
+    /// or `herdr` and the row has a real tty. Both halves matter: the shared
+    /// daemon (`opencode serve --service`) has no tty and must not qualify, and a
+    /// command whose path merely contains an agent name (an editor, a grep) is
+    /// not the binary. Rows are shaped `ttys004  opencode -c`, or
     /// `??       /path/opencode serve --service` for a process with no
     /// controlling terminal.
     static func opencodeTties(fromProcessList output: String) -> Set<String> {
@@ -216,7 +222,7 @@ final class WeztermLocator: @unchecked Sendable {
             guard let executable = command.split(whereSeparator: \.isWhitespace).first else {
                 continue
             }
-            guard (String(executable) as NSString).lastPathComponent == "opencode" else {
+            guard agentBinaryNames.contains((String(executable) as NSString).lastPathComponent) else {
                 continue
             }
             tties.insert(tty)

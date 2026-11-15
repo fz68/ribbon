@@ -49,6 +49,11 @@ extension TouchBarController {
         agentCard.onOption = { [weak self] value in
             self?.answerAgentCardForm(option: value)
         }
+        agentCard.onHerdrJump = { [weak self] in
+            // The herdr card has no other action: its Jump cell does the same
+            // thing as the identity cell.
+            self?.jumpFromAgentCard()
+        }
     }
 
     // MARK: - Opening
@@ -56,27 +61,62 @@ extension TouchBarController {
     /// First tap: lock the oldest pending permission and show the card; with no
     /// permission waiting, open on the oldest answerable form. With neither,
     /// jump to the session that needs attention instead.
+    ///
+    /// Precedence across the two backends: opencode card, herdr blocked card,
+    /// opencode jump, herdr jump.
     func handleAgentChipTap() {
-        // Effective visibility: the menu switch can hide the chip while the
+        // Effective visibility: the menu switch can hide the chip while a
         // bridge still publishes a healthy snapshot.
-        guard agentVisible, let snapshot = agentSnapshot else { return }
+        guard agentVisible else { return }
         guard case .closed = agentCardMachine.phase else { return }
+        // A tap is a request for current truth: ask herdr to poll now instead of
+        // waiting for the next interval.
+        herdrBridge?.refresh()
+        let snapshot = agentSnapshot
         // Permissions outrank forms: the card answers exactly one queue, and a
         // permission is the older, blocking kind of wait.
-        if let target = snapshot.triage.first ?? snapshot.formTriage.first {
+        if let target = snapshot?.triage.first ?? snapshot?.formTriage.first {
             openAgentCard(target)
+            return
+        }
+        // A herdr agent waiting for the user opens its own status-only card.
+        if let blocked = herdrDelta?.blockedAgents.first {
+            openHerdrCard(blocked)
             return
         }
         // Nothing answerable. A form that needs the terminal keeps today's
         // behaviour: the tap lands on the session holding it; otherwise the
         // usual most-relevant-session jump.
         let jump: AgentJumpTarget?
-        if case .awaiting = snapshot.chip {
-            jump = snapshot.pendingJump ?? snapshot.jump
+        if let snapshot {
+            if case .awaiting = snapshot.chip {
+                jump = snapshot.pendingJump ?? snapshot.jump
+            } else {
+                jump = snapshot.jump
+            }
         } else {
-            jump = snapshot.jump
+            jump = nil
         }
-        if let jump { jumpToAgentTarget(jump) }
+        if let jump {
+            jumpToAgentTarget(jump)
+            return
+        }
+        if let agent = herdrDelta?.jumpTargets.first {
+            jumpToHerdrAgent(agent)
+        }
+    }
+
+    /// Opens the status-only card on a blocked herdr agent.
+    private func openHerdrCard(_ agent: HerdrAgentView) {
+        let total = herdrDelta?.blockedAgents.count ?? 1
+        let target = AgentCardTarget(sessionID: agent.paneID,
+                                     requestID: agent.paneID,
+                                     shortName: agent.name,
+                                     position: 1,
+                                     total: total,
+                                     directory: agent.cwd ?? "",
+                                     kind: .herdr(agent))
+        openAgentCard(target)
     }
 
     /// Locks `target` into the machine and shows the card.
@@ -183,9 +223,9 @@ extension TouchBarController {
     ///
     /// `visible` is the effective chip visibility (menu switch AND bridge
     /// health), so disabling the chip also dismisses an open card.
-    func syncAgentCard(with snapshot: AgentSnapshot, visible: Bool) {
+    func syncAgentCard(with snapshot: AgentSnapshot?, visible: Bool) {
         guard visible else {
-            // The bridge is gone: a permission cannot be answered any more.
+            // Both bridges are gone: a permission cannot be answered any more.
             if agentCardMachine.dismiss(now: Date()) {
                 log("agent card hidden")
                 closeAgentCardUI()
@@ -193,11 +233,22 @@ extension TouchBarController {
             return
         }
         guard let target = agentCardMachine.target else { return }
+        if case .herdr(let agent) = target.kind {
+            // The herdr card owns no queue: it closes when its pane stops being
+            // blocked or the backend stops contributing.
+            let stillBlocked = herdrDelta?.blockedAgents.contains { $0.paneID == agent.paneID } ?? false
+            guard !stillBlocked else { return }
+            if agentCardMachine.raceReplied(requestID: target.requestID) {
+                log("agent card race-closed")
+                closeAgentCardUI()
+            }
+            return
+        }
         // permission.replied / form.replied from any terminal removes the entry
         // from its queue; the card closes without sending anything. Both queues
         // are checked because the card answers either kind of wait.
-        let stillQueued = snapshot.triage.contains { $0.requestID == target.requestID }
-            || snapshot.formTriage.contains { $0.requestID == target.requestID }
+        let stillQueued = (snapshot?.triage.contains { $0.requestID == target.requestID } ?? false)
+            || (snapshot?.formTriage.contains { $0.requestID == target.requestID } ?? false)
         guard !stillQueued else { return }
         if agentCardMachine.raceReplied(requestID: target.requestID) {
             log("agent card race-closed")
@@ -207,16 +258,30 @@ extension TouchBarController {
 
     // MARK: - Jump
 
-    /// Identity-cell tap: jump to the session the card locked, then close.
+    /// Identity-cell or Jump-cell tap: jump to the target the card locked, then
+    /// close.
     func jumpFromAgentCard() {
         guard let target = agentCardMachine.target else { return }
-        performAgentJump(directory: target.directory)
+        if let agent = target.herdrAgent {
+            jumpToHerdrAgent(agent)
+        } else {
+            performAgentJump(directory: target.directory)
+        }
         dismissAgentCard(reason: "jumped")
     }
 
     /// Chip-tap jump target; used when nothing is pending.
     func jumpToAgentTarget(_ target: AgentJumpTarget) {
         performAgentJump(directory: target.directory)
+    }
+
+    /// herdr jump: focus the agent's pane on the herdr side first, then bring
+    /// the matching WezTerm pane, or WezTerm itself, to the front.
+    func jumpToHerdrAgent(_ agent: HerdrAgentView) {
+        // Focus is fire and forget on the bridge queue; the WezTerm lookup is
+        // the slower half and runs on the jump queue below.
+        herdrBridge?.focus(paneID: agent.paneID)
+        performAgentJump(directory: agent.cwd ?? "")
     }
 
     /// Looks up and activates the WezTerm pane for `directory`.

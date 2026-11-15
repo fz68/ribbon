@@ -249,6 +249,33 @@ private func cardTarget(_ requestID: String = "per_1",
                 "an empty queue has nothing to skip to")
     }
 
+    @Test func testHerdrCardOpensJumpsAndNeverSubmits() {
+        let agent = HerdrAgentView(name: "reviewer", paneID: "w1:p4", status: .blocked,
+                                   cwd: "/x/ribbon", opencodeSessionID: nil)
+        let target = AgentCardTarget(sessionID: "w1:p4",
+                                     requestID: "w1:p4",
+                                     shortName: "reviewer",
+                                     position: 1,
+                                     total: 1,
+                                     directory: "/x/ribbon",
+                                     kind: .herdr(agent))
+        var machine = AgentCardMachine()
+
+        let opened = machine.open(target: target, now: cardTime)
+        #expect(opened, "a herdr card opens")
+        #expect(machine.target == target, "the herdr agent is locked at open")
+        let decision = machine.choose(decision: .once, now: cardTime.addingTimeInterval(1))
+        #expect(decision == nil, "a herdr card has no decision phase")
+        let option = machine.choose(option: "go", now: cardTime.addingTimeInterval(1))
+        #expect(option == nil, "a herdr card has no form phase")
+        #expect(machine.phase == .open(target, openedAt: cardTime),
+                "the card stays open for its jump action")
+
+        let dismissed = machine.dismiss(now: cardTime.addingTimeInterval(2))
+        #expect(dismissed, "the jump closes the card")
+        #expect(machine.phase == .closed)
+    }
+
     @Test func testDismissReportsWhetherACardWasShowing() {
         var machine = AgentCardMachine()
         let nothingToDismiss = machine.dismiss(now: cardTime)

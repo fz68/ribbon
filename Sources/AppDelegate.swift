@@ -12,6 +12,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private var imeLinePositionItem: NSMenuItem?
     private var clockFormatItem: NSMenuItem?
     private var agentChipItem: NSMenuItem?
+    private var herdrAgentsItem: NSMenuItem?
 
     /// The clock formats offered by the "Clock Format" submenu.
     private static let clockFormatPresets: [(format: String, locale: String)] = [
@@ -36,6 +37,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         updateControlStripItemTitle(visible: controller.controlStripVisible)
         updateAgentChipItemTitle(enabled: AgentConfig.isEnabled)
+        updateHerdrAgentsItemTitle(enabled: AgentConfig.isHerdrEnabled)
         DispatchQueue.main.asyncAfter(deadline: .now() + Theme.Timing.initialPresent) { [weak self] in
             self?.controller.present()
         }
@@ -62,6 +64,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(makeControlStripToggleItem())
         menu.addItem(makeStripModeItem())
         menu.addItem(makeAgentChipItem())
+        menu.addItem(makeHerdrAgentsItem())
         menu.addItem(makeInputSourceItem())
         menu.addItem(makeIMEColorItem())
         menu.addItem(makeIMELinePositionItem())
@@ -101,6 +104,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private func makeAgentChipItem() -> NSMenuItem {
         let item = NSMenuItem(title: "Show Agent Chip", action: #selector(toggleAgentChip), keyEquivalent: "")
         agentChipItem = item
+        return item
+    }
+
+    /// The herdr backend switch, directly under the chip switch. It is only
+    /// meaningful while the chip itself exists, so it mirrors that item's state.
+    private func makeHerdrAgentsItem() -> NSMenuItem {
+        let item = NSMenuItem(title: "Show Herdr Agents", action: #selector(toggleHerdrAgents), keyEquivalent: "")
+        herdrAgentsItem = item
         return item
     }
 
@@ -148,6 +159,16 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Same idiom for the agent chip switch.
     private func updateAgentChipItemTitle(enabled: Bool) {
         agentChipItem?.title = enabled ? "Hide Agent Chip" : "Show Agent Chip"
+        // The herdr switch has no meaning without the chip, so it follows the
+        // chip switch. Its own value is kept in the file for a later re-enable.
+        herdrAgentsItem?.isEnabled = enabled
+    }
+
+    /// The herdr switch names the action the next click performs, and carries a
+    /// checkmark for the current state.
+    private func updateHerdrAgentsItemTitle(enabled: Bool) {
+        herdrAgentsItem?.title = enabled ? "Hide Herdr Agents" : "Show Herdr Agents"
+        herdrAgentsItem?.state = enabled ? .on : .off
     }
 
     /// Shows the selected input source in the menu.
@@ -292,6 +313,18 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         updateAgentChipItemTitle(enabled: enabled)
         controller.applyAgentEnabled(enabled)
         log("agent chip enabled=\(enabled ? 1 : 0)")
+    }
+
+    /// Flips the herdr backend switch, persists it, and applies it live.
+    @objc private func toggleHerdrAgents() {
+        let enabled = !AgentConfig.isHerdrEnabled
+        guard AgentConfig.setHerdrEnabled(enabled) else {
+            log("herdr agents config write failed")
+            return
+        }
+        updateHerdrAgentsItemTitle(enabled: enabled)
+        controller.applyHerdrEnabled(enabled)
+        log("herdr agents enabled=\(enabled ? 1 : 0)")
     }
 
     @objc private func setAppWithControlStripMode() {

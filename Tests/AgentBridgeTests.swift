@@ -214,6 +214,8 @@ private let lateForm =
                 "the listed directory gives each target its short name")
         #expect(snapshot?.formTriage.isEmpty == true,
                 "fetched pendings are permissions, so the authoritative replace leaves the form queue empty")
+        #expect(snapshot?.sessionIDs == ["ses_a", "ses_b"],
+                "every listed session id is published for the herdr dedupe")
         bridge.stop()
     }
 

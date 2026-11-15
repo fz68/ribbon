@@ -24,6 +24,9 @@ struct AgentCardTarget: Equatable {
         case permission
         /// A form; `fieldKey` is the answer key the reply body is keyed by.
         case form(fieldKey: String)
+        /// A herdr agent that waits for the user. Status-only: the card can
+        /// jump to its pane but never answers or submits anything.
+        case herdr(HerdrAgentView)
     }
 
     let sessionID: String
@@ -55,12 +58,36 @@ struct AgentCardTarget: Equatable {
         return nil
     }
 
+    /// True when this card came from herdr rather than opencode.
+    ///
+    /// Such a card has no submit or answer phase: the only action is a jump.
+    var isHerdr: Bool {
+        if case .herdr = kind { return true }
+        return false
+    }
+
+    /// The herdr agent this card jumps to; nil for an opencode target.
+    var herdrAgent: HerdrAgentView? {
+        if case .herdr(let agent) = kind { return agent }
+        return nil
+    }
+
+    /// The text the identity cell draws.
+    ///
+    /// A herdr target has no queue position, so it shows the agent name only;
+    /// opencode targets keep the existing "name 1/3" abbreviation.
+    var identityText: String {
+        if isHerdr { return shortName }
+        return "\(shortName) \(position)/\(total)"
+    }
+
     /// What the card's identity cell says to VoiceOver.
     ///
     /// The drawn cell abbreviates the same facts as "<name> 1/3", which reads
     /// badly out loud; pure, so the composition is testable without AppKit.
     var accessibilityIdentity: String {
-        "\(shortName), request \(position) of \(total)"
+        if isHerdr { return "\(shortName), waiting" }
+        return "\(shortName), request \(position) of \(total)"
     }
 }
 
@@ -208,6 +235,9 @@ struct AgentCardMachine {
     private mutating func beginSubmit(_ answer: AgentCardAnswer) -> AgentCardTarget? {
         switch phase {
         case .open(let target, _), .failed(let target, _, _):
+            // A herdr target is status-only: its one action is a jump, which the
+            // controller performs, so it must never enter a submit phase.
+            guard !target.isHerdr else { return nil }
             phase = .submitting(target, answer: answer)
             return target
         case .submitting, .closed:

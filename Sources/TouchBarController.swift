@@ -59,6 +59,14 @@ public final class TouchBarController: NSObject, NSTouchBarDelegate {
     var agentChipWidth: NSLayoutConstraint?
     /// Owns the locator, event stream, client and reducer behind the chip.
     var agentBridge: AgentBridge?
+    /// Owns the herdr socket watch behind the same chip.
+    var herdrBridge: HerdrAgentBridge?
+    /// The last herdr snapshot, kept so a change in the opencode session set can
+    /// recompute the dedupe without waiting for the next poll.
+    var herdrSnapshot: HerdrSnapshot?
+    /// The herdr contribution after the dedupe; nil means herdr contributes
+    /// nothing (disabled, unhealthy, or never started).
+    var herdrDelta: HerdrChipDelta?
     /// Drives the pulse and the hairline at 10 Hz while either animates.
     var agentAnimationTimer: Timer?
     var agentAnimationStart: Date?

@@ -28,6 +28,12 @@ struct AgentSnapshot: Equatable {
     /// The newest busy session: the only valid interrupt victim. A session that
     /// merely waits on a form is never here.
     let interrupt: AgentJumpTarget?
+    /// Every session id the store currently tracks, used by the herdr merge to
+    /// drop the duplicate entry for a session this backend already shows.
+    ///
+    /// All known sessions, not only the triage queues: a herdr pane behind a
+    /// quiet session still must not count twice on the chip.
+    let sessionIDs: Set<String>
 }
 
 /// Owns the opencode connection for the agent chip.
@@ -156,7 +162,8 @@ final class AgentBridge: @unchecked Sendable {
             self.store = AgentSessionStore()
             self.reconcileGeneration += 1
             self.onUpdate?(AgentSnapshot(chip: .off, visible: false, triage: [], formTriage: [],
-                                         jump: nil, pendingJump: nil, interrupt: nil))
+                                         jump: nil, pendingJump: nil, interrupt: nil,
+                                         sessionIDs: []))
         }
     }
 
@@ -428,7 +435,8 @@ final class AgentBridge: @unchecked Sendable {
             formTriage: store.formTriageList,
             jump: store.jumpTarget,
             pendingJump: store.pendingJumpTarget,
-            interrupt: store.interruptTarget
+            interrupt: store.interruptTarget,
+            sessionIDs: Set(store.sessions.keys)
         )
         onUpdate?(snapshot)
     }

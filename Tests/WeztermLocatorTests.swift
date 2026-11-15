@@ -248,6 +248,18 @@ private func processList(_ output: String) -> WeztermLocator.Runner {
         #expect(match.paneID == 6, "a path containing opencode is not the opencode binary")
     }
 
+    @Test func testCmdlineMatchingAcceptsTheHerdrClient() throws {
+        let data = panesData([
+            paneEntry(10, tabID: 1, cwd: "/Users/x/repo", active: true, cmdline: ["zsh"]),
+            paneEntry(6, tabID: 1, cwd: "/Users/x/repo", active: false,
+                      cmdline: ["/usr/local/bin/herdr"]),
+        ])
+        let panes = try #require(WeztermPane.decode(data))
+
+        let match = try #require(WeztermLocator.match(directory: "/Users/x/repo", in: panes))
+        #expect(match.paneID == 6, "a herdr client pane is a jump target")
+    }
+
     // MARK: - tty stage
 
     @Test func testTTYHostingOpencodeOutranksAPlainPane() throws {
@@ -285,6 +297,28 @@ private func processList(_ output: String) -> WeztermLocator.Runner {
                                                       in: panes,
                                                       opencodeTties: tties))
         #expect(match.paneID == 10, "with no qualifying tty the directory ladder decides")
+    }
+
+    @Test func testTTYHostingHerdrIsCollected() throws {
+        let ps = """
+        ??       /Users/fanzhen/.local/bin/herdr --daemon
+        ttys011  /opt/homebrew/bin/herdr
+        ttys012  grep -i herdr
+        """
+        let tties = WeztermLocator.opencodeTties(fromProcessList: ps)
+        #expect(tties == ["ttys011"],
+                "the interactive herdr client qualifies; a daemon and a grep do not")
+
+        let data = panesData([
+            paneEntry(10, tabID: 3, cwd: "/Users/x/repo", active: true, tty: "/dev/ttys000"),
+            paneEntry(5, tabID: 3, cwd: "/Users/x/repo", active: false, tty: "/dev/ttys011"),
+        ])
+        let panes = try #require(WeztermPane.decode(data))
+
+        let match = try #require(WeztermLocator.match(directory: "/Users/x/repo",
+                                                      in: panes,
+                                                      opencodeTties: tties))
+        #expect(match.paneID == 5, "the pane whose tty hosts herdr wins")
     }
 
     @Test func testTTYNormalizationAcceptsBothForms() throws {

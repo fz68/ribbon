@@ -23,27 +23,34 @@ private final class AgentCardCellButton: NSButton {
 ///
 /// Pure, so the label rule is testable without AppKit: a permission shows
 /// Allow/Always/Deny, an answerable form shows up to three option labels (the raw
-/// value stands in for a missing label) and hides the cells it does not need.
+/// value stands in for a missing label) and hides the cells it does not need,
+/// and a herdr target shows one "Jump" cell because it is status-only.
 struct AgentCardActionCells: Equatable {
     /// The permission cells, left to right.
     static let permissionTitles = ["Allow", "Always", "Deny"]
+    /// The single herdr cell; its tap jumps to the pane.
+    static let herdrTitles = ["Jump", "", ""]
 
     /// Titles left to right; always three entries, empty past `count`.
     let titles: [String]
-    /// How many of the three cells are shown (3 for a permission).
+    /// How many of the three cells are shown (3 for a permission, 1 for herdr).
     let count: Int
 
     static func cells(for target: AgentCardTarget) -> AgentCardActionCells {
-        guard target.isForm else {
+        switch target.kind {
+        case .permission:
             return AgentCardActionCells(titles: permissionTitles, count: permissionTitles.count)
+        case .herdr:
+            return AgentCardActionCells(titles: herdrTitles, count: 1)
+        case .form:
+            let shown = min(target.options.count, permissionTitles.count)
+            var titles = Array(repeating: "", count: permissionTitles.count)
+            for index in 0..<shown {
+                let option = target.options[index]
+                titles[index] = option.label.isEmpty ? option.value : option.label
+            }
+            return AgentCardActionCells(titles: titles, count: shown)
         }
-        let shown = min(target.options.count, permissionTitles.count)
-        var titles = Array(repeating: "", count: permissionTitles.count)
-        for index in 0..<shown {
-            let option = target.options[index]
-            titles[index] = option.label.isEmpty ? option.value : option.label
-        }
-        return AgentCardActionCells(titles: titles, count: shown)
     }
 }
 
@@ -68,6 +75,8 @@ final class AgentCardView: NSView {
     var onDecision: ((AgentDecision) -> Void)?
     /// Tapped one of the option cells on a form card; the value goes on the wire.
     var onOption: ((String) -> Void)?
+    /// Tapped the single Jump cell on a herdr card.
+    var onHerdrJump: (() -> Void)?
 
     private let identityButton = AgentCardCellButton()
     private let actionOne = AgentCardCellButton()
@@ -196,8 +205,7 @@ final class AgentCardView: NSView {
     }
 
     private func applyIdentity(_ target: AgentCardTarget) {
-        let text = "\(target.shortName) \(target.position)/\(target.total)"
-        identityButton.attributedTitle = NSAttributedString(string: text, attributes: [
+        identityButton.attributedTitle = NSAttributedString(string: target.identityText, attributes: [
             .font: NSFont.monospacedDigitSystemFont(ofSize: Theme.Layout.labelFontSize,
                                                    weight: .medium),
             .foregroundColor: NSColor(argb: Theme.focusedChipText),
@@ -250,11 +258,14 @@ final class AgentCardView: NSView {
     private func actionCellTapped(_ index: Int, decision: AgentDecision) {
         guard let target = currentTarget,
               index < AgentCardActionCells.cells(for: target).count else { return }
-        if target.isForm {
+        switch target.kind {
+        case .form:
             guard index < target.options.count else { return }
             onOption?(target.options[index].value)
-        } else {
+        case .permission:
             onDecision?(decision)
+        case .herdr:
+            onHerdrJump?()
         }
     }
 

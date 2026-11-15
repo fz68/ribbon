@@ -57,6 +57,13 @@ turn boundaries: opencode 2.2.x sends `session.execution.started` and
 `session.idle`, so the chip flips the moment a turn starts or ends. A 3 s poll of the running-session
 set stays as the backstop after a reconnect.
 
+The same chip also mirrors herdr when its local socket exists at `~/.config/herdr/herdr.sock`.
+herdr offers no agent subscription this client can use, so its `agent.list` is polled every 3 s. A
+herdr agent maps `working` / `blocked` / `done` onto the chip's busy / awaiting / done states,
+counts add to the opencode counts, and the precedence stays awaiting, busy, done, idle. A herdr
+agent that names an opencode session the chip already tracks is dropped, so one session never
+counts twice. The chip is visible while either backend has something to show.
+
 - Dim hollow dot: no session is running. Cyan border and a session-group count: sessions are busy
   (a subagent counts once, with the session that started it). Amber `!N`: a permission or form is
   waiting. Green: a turn just ended (whatever its outcome), for three seconds.
@@ -66,13 +73,17 @@ set stays as the backstop after a reconnect.
 - Tap with nothing to approve: jump to the WezTerm pane hosting that session. An answerable form (a
   single question with two or three choices) opens the card instead, with its option labels in the
   three cells.
+- Tap while a herdr agent is blocked: a status-only card with the agent name and a single `Jump`
+  cell. `Jump` asks herdr to focus that agent's pane, then brings the matching WezTerm pane (or
+  WezTerm itself) forward. Ribbon never answers or interrupts a herdr agent.
 - Long-press (0.5 s) while a permission waits: skip to the next one. With nothing to approve, hold
   for 1.2 s to interrupt a session that is actually running; a waiting form does not block this.
 - A form with two or three choices on a single question can be answered from the bar: the card
   shows the option labels, and a tap replies with that choice. Any other form (free text, more
   choices, several questions) still needs the terminal, so the chip shows amber and a tap jumps to
   its session.
-- `Show/Hide Agent Chip` in the menu-bar menu turns the chip off and on without a restart.
+- `Show/Hide Agent Chip` in the menu-bar menu turns the whole chip off and on without a restart.
+  `Show/Hide Herdr Agents` directly under it stops or starts only the herdr side.
 
 ## Keyboard shortcuts
 
@@ -183,17 +194,20 @@ Either window manager will do, as long as Ribbon starts after it. With Nehir, en
 launch Ribbon: it probes for IPC once at launch and does not re-check.
 
 Ribbon has no Dock icon. Its menu-bar item shows the Ribbon logo and offers Re-present, Refresh,
-Show/Hide Control Strip, Set App+ControlStrip mode, Show/Hide Agent Chip, IME Color, Clock Format,
-and Quit.
+Show/Hide Control Strip, Set App+ControlStrip mode, Show/Hide Agent Chip, Show/Hide Herdr Agents,
+IME Color, Clock Format, and Quit.
 
 ## Configuration
 
 There are three configuration files: the input source line at
 `~/Library/Application Support/Ribbon/ime.json`, the clock display at
 `~/Library/Application Support/Ribbon/clock.json`, and the agent chip switch at
-`~/Library/Application Support/Ribbon/agent.json`. The agent file is a single object,
-`{"enabled": true}`; set it to `false` (or use `menu-bar icon > Show/Hide Agent Chip`) to remove the chip
-entirely. It is written back by the menu item and left untouched when it cannot be parsed.
+`~/Library/Application Support/Ribbon/agent.json`. The agent file holds two switches,
+`{"enabled": true, "herdrEnabled": true}`. `enabled` removes the chip entirely when false (or use
+`menu-bar icon > Show/Hide Agent Chip`); `herdrEnabled` defaults to true, including for a file that
+predates the key, and stops only the herdr backend when false (or use
+`menu-bar icon > Show/Hide Herdr Agents`). Toggling one switch keeps the other. The file is written
+back by the menu items and left untouched when it cannot be parsed.
 
 ### Input source line (`ime.json`)
 
@@ -360,6 +374,10 @@ nor distributed through the App Store.
 - The agent chip couples to opencode 2.1.x's HTTP and event API and to the
   `~/.local/state/opencode/service.json` registration format. Neither promises stability across
   opencode versions, so a future release can break discovery, the event stream or approvals.
+- The herdr backend is verified against herdr 0.9.5 (protocol 22) and the default
+  `~/.config/herdr/herdr.sock` session socket; a non-default herdr session is not discovered. Its
+  agent list is polled every 3 s, so chip changes can trail the terminal by up to that interval.
+  Ribbon never sends input to a herdr pane: the only request it makes is `agent.focus`.
 - Every chip is 56 pt wide so the row can be used by muscle memory. When the row outgrows the bar
   the chips compress evenly (down to 40 pt) and their names truncate, but they stay equal to each
   other; beyond roughly a dozen workspaces the row can still crowd the right cluster (a

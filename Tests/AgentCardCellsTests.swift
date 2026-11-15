@@ -22,6 +22,18 @@ private func formTarget(_ options: [AgentFormOption]) -> AgentCardTarget {
                     options: options)
 }
 
+private func herdrTarget() -> AgentCardTarget {
+    let agent = HerdrAgentView(name: "reviewer", paneID: "w1:p4", status: .blocked,
+                               cwd: "/x/ribbon", opencodeSessionID: nil)
+    return AgentCardTarget(sessionID: "w1:p4",
+                           requestID: "w1:p4",
+                           shortName: "reviewer",
+                           position: 1,
+                           total: 1,
+                           directory: "/x/ribbon",
+                           kind: .herdr(agent))
+}
+
 @Suite(.serialized) final class AgentCardCellsTests {
     init() { _ = TestBootstrap.tempRoot }
 
@@ -56,6 +68,17 @@ private func formTarget(_ options: [AgentFormOption]) -> AgentCardTarget {
         ]))
         #expect(cells.titles[0] == "go", "a label-less option shows its value")
         #expect(cells.titles[1] == "Stop", "a labelled option keeps its label")
+    }
+
+    @Test func testHerdrShowsOneJumpCellAndTheAgentName() {
+        let target = herdrTarget()
+        let cells = AgentCardActionCells.cells(for: target)
+        #expect(cells.titles == ["Jump", "", ""], "the spare herdr cells stay blank")
+        #expect(cells.count == 1, "a herdr card exposes exactly one action")
+        #expect(target.identityText == "reviewer", "the identity cell has no queue position to show")
+        #expect(target.accessibilityIdentity == "reviewer, waiting",
+                "the spoken identity says the agent waits, not that a request is queued")
+        #expect(target.isHerdr, "the machine can tell the two card kinds apart")
     }
 
     @Test func testExtraOptionsCannotWidenTheCard() {

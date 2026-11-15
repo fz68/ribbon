@@ -3,55 +3,93 @@ import Cocoa
 extension TouchBarController {
     // MARK: - Bridge lifecycle
 
-    /// Starts the OpenCode watch. Safe to call on every present: the bridge is
+    /// Starts both watches. Safe to call on every present: each bridge is
     /// created once and keeps running.
     func startAgentBridge() {
         // The menu switch is authoritative: a disabled chip must never create a
         // bridge, not even when the bar is presented.
         guard AgentConfig.isEnabled else { return }
-        guard agentBridge == nil else { return }
-        let bridge = AgentBridge(onUpdate: { [weak self] snapshot in
-            // The bridge publishes on its own queue; every view change is a main
-            // thread change.
+        if agentBridge == nil {
+            let bridge = AgentBridge(onUpdate: { [weak self] snapshot in
+                // The bridge publishes on its own queue; every view change is a
+                // main thread change.
+                DispatchQueue.main.async {
+                    self?.applyAgentUpdate(snapshot: snapshot)
+                }
+            })
+            agentBridge = bridge
+            bridge.start()
+        }
+        startHerdrBridgeIfNeeded()
+    }
+
+    /// Starts the herdr watch when both switches allow it.
+    ///
+    /// The bridge's callbacks are checked against the live field, so a snapshot
+    /// from a bridge that was already replaced cannot repaint the chip.
+    private func startHerdrBridgeIfNeeded() {
+        guard AgentConfig.isEnabled, AgentConfig.isHerdrEnabled else { return }
+        guard herdrBridge == nil else { return }
+        let bridge = HerdrAgentBridge(socketPath: HerdrServiceLocator.defaultSocketPath)
+        herdrBridge = bridge
+        bridge.onUpdate = { [weak self, weak bridge] snapshot in
             DispatchQueue.main.async {
-                self?.applyAgentUpdate(snapshot: snapshot)
+                guard let self, let bridge, self.herdrBridge === bridge else { return }
+                self.applyHerdrUpdate(snapshot)
             }
-        })
-        agentBridge = bridge
+        }
+        bridge.onUnhealthy = { [weak self, weak bridge] in
+            DispatchQueue.main.async {
+                guard let self, let bridge, self.herdrBridge === bridge else { return }
+                self.applyHerdrUnhealthy()
+            }
+        }
         bridge.start()
     }
 
-    /// Stops the watch and the chip's timers.
+    /// Stops the herdr watch and drops its contribution.
+    private func stopHerdrBridge() {
+        herdrBridge?.stop()
+        herdrBridge = nil
+        herdrSnapshot = nil
+        herdrDelta = nil
+    }
+
+    /// Stops both watches and the chip's timers.
     func stopAgentBridge() {
         agentBridge?.stop()
         agentBridge = nil
+        stopHerdrBridge()
         agentAnimationTimer?.invalidate()
         agentAnimationTimer = nil
         agentAnimationStart = nil
         agentDoneTimer?.invalidate()
         agentDoneTimer = nil
         resetAgentCard()
+        renderMergedAgentChip()
     }
 
-    /// Asks the bridge to recompute and republish its snapshot.
+    /// Asks the bridges to recompute and repaints the merged state.
     ///
     /// Called at the end of the workspace refresh and when the done window
-    /// expires, so time-based state changes do not need an event.
+    /// expires, so time-based state changes do not need an event. The repaint is
+    /// what lets an expired opencode done window coexist with a still-true
+    /// herdr done state: the merged state re-lights `done` without flicker, and
+    /// a false herdr state clears it.
     func updateAgentChip() {
         agentBridge?.refresh()
+        renderMergedAgentChip()
     }
 
     // MARK: - Rendering
 
-    /// Applies one published snapshot. Main thread only.
+    /// Applies one published opencode snapshot. Main thread only.
     func applyAgentUpdate(snapshot: AgentSnapshot) {
         guard !didShutdown else { return }
         agentSnapshot = snapshot
-        // The menu switch is ANDed here, not in the bridge: a disabled chip is
-        // collapsed even if a snapshot arrives from a bridge that is shutting
-        // down, and the policy stays a pure function.
-        let visible = AgentBridgeHealth.visible(enabled: AgentConfig.isEnabled,
-                                                bridgeVisible: snapshot.visible)
+        // The session set feeds the herdr dedupe; a new opencode snapshot can
+        // change which herdr entries still count.
+        recomputeHerdrDelta()
         // Permissions waiting -> the 0.5s skip; nothing to approve -> the
         // longer 1.2s interrupt hold. Decided per snapshot, applied on the next
         // press.
@@ -60,45 +98,113 @@ extension TouchBarController {
             : Theme.Timing.agentLongPressThreshold
         // The card is checked on every snapshot, even when the chip pair is
         // unchanged: the queue can change without the chip state changing.
-        syncAgentCard(with: snapshot, visible: visible)
+        syncAgentCard(with: snapshot, visible: mergedAgentVisible())
+        renderMergedAgentChip()
+    }
 
-        guard snapshot.chip != agentState || visible != agentVisible else { return }
-        agentState = snapshot.chip
+    /// Applies one published herdr snapshot. Main thread only.
+    func applyHerdrUpdate(_ snapshot: HerdrSnapshot) {
+        guard !didShutdown else { return }
+        herdrSnapshot = snapshot
+        recomputeHerdrDelta()
+        // A herdr card closes when its agent stops being blocked, even if the
+        // opencode queues are unchanged.
+        syncAgentCard(with: agentSnapshot, visible: mergedAgentVisible())
+        renderMergedAgentChip()
+    }
+
+    /// Drops the herdr contribution after a failed poll or a vanished socket.
+    func applyHerdrUnhealthy() {
+        guard !didShutdown else { return }
+        herdrSnapshot = nil
+        herdrDelta = nil
+        syncAgentCard(with: agentSnapshot, visible: mergedAgentVisible())
+        renderMergedAgentChip()
+    }
+
+    /// Rebuilds the herdr delta against the latest opencode session set.
+    private func recomputeHerdrDelta() {
+        guard let snapshot = herdrSnapshot else {
+            herdrDelta = nil
+            return
+        }
+        herdrDelta = HerdrMerge.delta(from: snapshot,
+                                      excludingOpencodeSessionIDs: agentSnapshot?.sessionIDs ?? [])
+    }
+
+    /// The chip is visible while either backend has something to show.
+    ///
+    /// The menu switch is ANDed here, not in either bridge: a disabled chip is
+    /// collapsed even if a snapshot arrives from a bridge that is shutting down.
+    private func mergedAgentVisible() -> Bool {
+        guard AgentConfig.isEnabled else { return false }
+        let opencodeVisible = AgentBridgeHealth.visible(enabled: true,
+                                                        bridgeVisible: agentSnapshot?.visible ?? false)
+        let herdrVisible = !(herdrDelta?.jumpTargets.isEmpty ?? true)
+        return opencodeVisible || herdrVisible
+    }
+
+    /// Derives the chip visual from the merged state. Main thread only.
+    ///
+    /// The guard keeps this transition-driven: identical republishes from either
+    /// bridge touch nothing and announce nothing.
+    private func renderMergedAgentChip() {
+        guard !didShutdown else { return }
+        let chip = AgentChipAggregate.chip(opencode: agentSnapshot?.chip ?? .off,
+                                           herdr: herdrDelta)
+        let visible = mergedAgentVisible()
+        guard chip != agentState || visible != agentVisible else { return }
+        agentState = chip
         agentVisible = visible
 
         // The announcement belongs to this discrete transition: the guard above
         // is the only way in, and no tick or poll path reaches it unchanged.
-        if case .awaiting(let count) = snapshot.chip {
+        if case .awaiting(let count) = chip {
             // Same wording as the chip's AX value, singular included.
             let text = count == 1 ? "1 approval waiting" : "\(count) approvals waiting"
             announce(text, element: agentChip)
         }
 
-        let visual = AgentChipVisual.visual(for: snapshot.chip)
+        let visual = AgentChipVisual.visual(for: chip)
         setAgentChipVisible(visible)
         agentChip.apply(visual)
         // A collapsed chip has nothing to animate, whatever the state says.
         updateAgentAnimation(visible ? visual : AgentChipVisual.visual(for: .off))
-        scheduleDoneExpiry(for: snapshot.chip)
-        log("agent chip state=\(Self.agentStateName(snapshot.chip)) visible=\(visible ? 1 : 0)")
+        scheduleDoneExpiry(for: chip)
+        log("agent chip state=\(Self.agentStateName(chip)) visible=\(visible ? 1 : 0)")
     }
 
     /// Applies the menu switch live: no restart, no re-present.
     ///
-    /// Disabling stops the bridge and explicitly collapses the chip, so a stale
-    /// snapshot cannot bring it back; enabling starts discovery from scratch.
+    /// Disabling stops both bridges and explicitly collapses the chip, so a
+    /// stale snapshot cannot bring it back; enabling starts discovery from
+    /// scratch.
     func applyAgentEnabled(_ enabled: Bool) {
         guard !didShutdown else { return }
         if enabled {
             startAgentBridge()
         } else {
-            stopAgentBridge()
+            // Drop the snapshot before recomputing so the collapse is a step to
+            // off, never an announcement of the state being hidden.
             agentSnapshot = nil
+            stopAgentBridge()
             agentState = nil
             agentVisible = false
             setAgentChipVisible(false)
             agentChip.apply(AgentChipVisual.visual(for: .off))
         }
+    }
+
+    /// Applies the herdr switch live, leaving the opencode bridge untouched.
+    func applyHerdrEnabled(_ enabled: Bool) {
+        guard !didShutdown else { return }
+        if enabled {
+            startHerdrBridgeIfNeeded()
+        } else {
+            stopHerdrBridge()
+        }
+        syncAgentCard(with: agentSnapshot, visible: mergedAgentVisible())
+        renderMergedAgentChip()
     }
 
     /// Collapses the chip by width, never by removing it: the level pill is

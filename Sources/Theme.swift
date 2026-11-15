@@ -167,5 +167,8 @@ enum Theme {
         /// opencode 2.2.x no longer reports generation through events, so this
         /// poll is the busy signal.
         static let agentActivePoll: TimeInterval = 3
+        /// How often the herdr backend polls `agent.list`. herdr has no
+        /// subscription for agent state, so this poll is the only signal.
+        static let herdrPollInterval: TimeInterval = 3
     }
 }
