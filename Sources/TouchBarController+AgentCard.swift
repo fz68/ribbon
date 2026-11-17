@@ -235,8 +235,11 @@ extension TouchBarController {
         guard let target = agentCardMachine.target else { return }
         if case .herdr(let agent) = target.kind {
             // The herdr card owns no queue: it closes when its pane stops being
-            // blocked or the backend stops contributing.
-            let stillBlocked = herdrDelta?.blockedAgents.contains { $0.paneID == agent.paneID } ?? false
+            // blocked or the backend stops contributing. Both keys are compared
+            // because pane ids repeat across machines.
+            let stillBlocked = herdrDelta?.blockedAgents.contains {
+                $0.machine == agent.machine && $0.paneID == agent.paneID
+            } ?? false
             guard !stillBlocked else { return }
             if agentCardMachine.raceReplied(requestID: target.requestID) {
                 log("agent card race-closed")
@@ -289,8 +292,13 @@ extension TouchBarController {
     /// the WezTerm pane, or WezTerm itself, to the front.
     func jumpToHerdrAgent(_ agent: HerdrAgentView) {
         // Focus is fire and forget on the bridge queue; the WezTerm lookup is
-        // the slower half and runs on the jump queue below.
-        herdrBridge?.focus(workspaceID: agent.workspaceID, paneID: agent.paneID)
+        // the slower half and runs on the jump queue below. A remote agent's
+        // pane lives behind its machine's SSH CLI, not the local socket.
+        if let machine = agent.machine {
+            herdrRemoteBridge?.focus(machine: machine, workspaceID: agent.workspaceID, paneID: agent.paneID)
+        } else {
+            herdrBridge?.focus(workspaceID: agent.workspaceID, paneID: agent.paneID)
+        }
         jumpWezTerm { $0.locateHerdrPane() }
     }
 

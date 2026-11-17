@@ -15,6 +15,8 @@ struct HerdrAgentView: Equatable, Sendable {
     /// drop the duplicate herdr entry for a session the opencode backend already
     /// tracks.
     let opencodeSessionID: String?
+    /// The SSH machine this agent lives on; nil for the local herdr server.
+    let machine: HerdrMachine?
 }
 
 /// The whole herdr contribution to the bar, as last seen.
@@ -31,7 +33,7 @@ struct HerdrSnapshot: Equatable, Sendable {
 /// An unknown status is a state this client cannot reason about, and a missing
 /// pane id has nothing to focus, so both are dropped instead of shown as a
 /// nameless, unclickable entry.
-private func herdrView(from info: HerdrAgentInfo) -> HerdrAgentView? {
+func herdrView(from info: HerdrAgentInfo, machine: HerdrMachine?) -> HerdrAgentView? {
     guard !info.paneID.isEmpty, info.agentStatus != .unknown else { return nil }
     // Only an id can be matched against the opencode backend; a transcript path
     // is the agent's own private record and is not a session identifier.
@@ -44,7 +46,8 @@ private func herdrView(from info: HerdrAgentInfo) -> HerdrAgentView? {
                           workspaceID: info.workspaceID,
                           status: info.agentStatus,
                           cwd: info.foregroundCwd ?? info.cwd,
-                          opencodeSessionID: sessionID)
+                          opencodeSessionID: sessionID,
+                          machine: machine)
 }
 
 /// Polls herdr and publishes the aggregated agent list.
@@ -274,7 +277,7 @@ final class HerdrAgentBridge {
         inFlight = false
         switch result {
         case .success(let infos):
-            agents = infos.compactMap(herdrView(from:)).sorted { $0.paneID < $1.paneID }
+            agents = infos.compactMap { herdrView(from: $0, machine: nil) }.sorted { $0.paneID < $1.paneID }
             contactDate = now()
             if loggedFailure {
                 loggedFailure = false

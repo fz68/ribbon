@@ -9,13 +9,15 @@ import os
 private func herdrAgent(paneID: String,
                         workspaceID: String = "w1",
                         status: HerdrAgentStatus,
-                        sessionID: String? = nil) -> HerdrAgentView {
+                        sessionID: String? = nil,
+                        machine: HerdrMachine? = nil) -> HerdrAgentView {
     HerdrAgentView(name: paneID,
                    paneID: paneID,
                    workspaceID: workspaceID,
                    status: status,
                    cwd: "/repo/\(paneID)",
-                   opencodeSessionID: sessionID)
+                   opencodeSessionID: sessionID,
+                   machine: machine)
 }
 
 private func herdrSnapshot(_ agents: [HerdrAgentView]) -> HerdrSnapshot {
@@ -191,6 +193,41 @@ private func failedRun() -> ProcessResult {
                 "the hosted agent adds nothing to the count")
     }
 
+    @Test func testRemoteSnapshotMergesWithTheLocalOne() {
+        let controller = TouchBarController()
+        defer { controller.shutdown() }
+        let machine = HerdrMachine(id: "mini", label: "mini")
+
+        controller.applyHerdrUpdate(herdrSnapshot([herdrAgent(paneID: "w1:p1", status: .working)]))
+        controller.applyHerdrRemoteUpdate(herdrSnapshot([
+            herdrAgent(paneID: "w1:p2", status: .working, machine: machine),
+        ]))
+
+        #expect(controller.agentState == .busy(count: 2), "the two sources add up")
+        #expect(controller.herdrDelta?.workingCount == 2, "both agents are counted")
+        #expect(controller.herdrDelta?.jumpTargets.contains {
+                    $0.machine == machine && $0.paneID == "w1:p2"
+                } == true,
+                "the remote agent keeps its machine for the jump")
+    }
+
+    @Test func testLocalUnhealthyKeepsTheRemoteContribution() {
+        let controller = TouchBarController()
+        defer { controller.shutdown() }
+        let machine = HerdrMachine(id: "mini", label: "mini")
+        controller.applyHerdrUpdate(herdrSnapshot([herdrAgent(paneID: "w1:p1", status: .working)]))
+        controller.applyHerdrRemoteUpdate(herdrSnapshot([
+            herdrAgent(paneID: "w1:p2", status: .working, machine: machine),
+        ]))
+        #expect(controller.agentState == .busy(count: 2), "both sources contribute")
+
+        controller.applyHerdrUnhealthy()
+
+        #expect(controller.agentState == .busy(count: 1), "only the remote agent remains")
+        #expect(controller.herdrDelta != nil, "the remote contribution survives")
+        #expect(controller.agentVisible, "the chip stays visible for the remote agent")
+    }
+
     @Test func testDisablingHerdrFallsBackToOpencodeOnly() {
         let controller = TouchBarController()
         defer { controller.shutdown() }
@@ -205,6 +242,8 @@ private func failedRun() -> ProcessResult {
         controller.applyHerdrEnabled(false)
 
         #expect(controller.herdrBridge == nil, "disabling stops the watch")
+        #expect(controller.herdrRemoteBridge == nil, "disabling stops the remote watch")
+        #expect(controller.herdrRemoteSnapshot == nil, "disabling drops the remote snapshot")
         #expect(controller.herdrDelta == nil, "disabling drops the contribution")
         #expect(controller.agentState == .busy(count: 1), "only the opencode count remains")
     }

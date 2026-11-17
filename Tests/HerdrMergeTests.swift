@@ -6,9 +6,10 @@ private func view(_ paneID: String,
                   _ status: HerdrAgentStatus,
                   session: String? = nil,
                   cwd: String? = nil,
-                  workspace: String = "w1") -> HerdrAgentView {
+                  workspace: String = "w1",
+                  machine: HerdrMachine? = nil) -> HerdrAgentView {
     HerdrAgentView(name: paneID, paneID: paneID, workspaceID: workspace, status: status,
-                   cwd: cwd, opencodeSessionID: session)
+                   cwd: cwd, opencodeSessionID: session, machine: machine)
 }
 
 private func snapshot(_ agents: [HerdrAgentView]) -> HerdrSnapshot {
@@ -131,5 +132,33 @@ struct HerdrBucketCase: Sendable, CustomTestStringConvertible {
         #expect(delta.blockedAgents.map(\.paneID) == ["w1:p2"], "a hosted agent never blocks")
         #expect(delta.jumpTargets.map(\.paneID) == ["w1:p2", "w1:p4", "w1:p5"],
                 "hosted agents stay out of the rotation")
+    }
+
+    @Test func testArrayOverloadOrdersLocalFirstThenMachinesByID() {
+        let mini = HerdrMachine(id: "mini", label: "Mini")
+        let studio = HerdrMachine(id: "studio", label: "Studio")
+        // Local pane ids sort after the mini one, so only the machine key can
+        // put the local agents first.
+        let local = snapshot([
+            view("w2:p2", .working),
+            view("w9:p1", .blocked),
+            view("w2:p1", .working),
+        ])
+        let miniSnapshot = snapshot([
+            view("w1:p1", .blocked, machine: mini),
+            view("w1:p4", .working, machine: mini),
+        ])
+        let studioSnapshot = snapshot([
+            view("w0:p1", .blocked, machine: studio),
+        ])
+        let delta = HerdrMerge.delta(from: [miniSnapshot, local, studioSnapshot],
+                                     excludingOpencodeSessionIDs: [])
+
+        #expect(delta.blockedAgents.map(\.paneID) == ["w9:p1", "w1:p1", "w0:p1"],
+                "local first, then machine id ascending")
+        #expect(delta.jumpTargets.filter { $0.status == .working }.map(\.paneID)
+                    == ["w2:p1", "w2:p2", "w1:p4"],
+                "pane order inside one source survives")
+        #expect(delta.workingCount == 3, "counts add up across sources")
     }
 }

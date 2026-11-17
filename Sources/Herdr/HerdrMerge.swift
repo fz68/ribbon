@@ -48,4 +48,17 @@ enum HerdrMerge {
                               jumpTargets: blocked + working + done + idle,
                               hostedOpencodeAgents: hosted)
     }
+
+    /// Flattens several herdr sources: the local server (machine nil) first, then
+    /// machine id ascending, pane id ascending inside one source.
+    static func delta(from snapshots: [HerdrSnapshot],
+                      excludingOpencodeSessionIDs: Set<String>) -> HerdrChipDelta {
+        let agents = snapshots.flatMap(\.agents).sorted {
+            let left = $0.machine?.id ?? ""
+            let right = $1.machine?.id ?? ""
+            return left == right ? $0.paneID < $1.paneID : left < right
+        }
+        return delta(from: HerdrSnapshot(agents: agents, contactDate: nil),
+                     excludingOpencodeSessionIDs: excludingOpencodeSessionIDs)
+    }
 }

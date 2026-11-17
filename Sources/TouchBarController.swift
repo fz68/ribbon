@@ -64,6 +64,10 @@ public final class TouchBarController: NSObject, NSTouchBarDelegate {
     /// The last herdr snapshot, kept so a change in the opencode session set can
     /// recompute the dedupe without waiting for the next poll.
     var herdrSnapshot: HerdrSnapshot?
+    /// Owns the herdr CLI poll of the saved SSH machines.
+    var herdrRemoteBridge: HerdrRemoteBridge?
+    /// The last remote-machine snapshot; merged with `herdrSnapshot` before the dedupe.
+    var herdrRemoteSnapshot: HerdrSnapshot?
     /// The herdr contribution after the dedupe; nil means herdr contributes
     /// nothing (disabled, unhealthy, or never started).
     var herdrDelta: HerdrChipDelta?

@@ -109,6 +109,15 @@ func testStatusWordDecoding(_ testCase: HerdrStatusCase) throws {
     #expect(isTransportFailure(result), "a foreign id is rejected as a transport failure")
 }
 
+@Test func testNilRequestIDSkipsTheIDCheck() throws {
+    // A one-shot process has exactly one request in flight, so its echoed id
+    // cannot name someone else's answer.
+    let agents = try HerdrAgentListResponse.decode(agentList(), requestID: nil).get()
+    #expect(agents.count == 1, "an answer with any id decodes when no id was expected")
+    #expect(isTransportFailure(HerdrAgentListResponse.decode(agentList(), requestID: "r9")),
+            "a concrete id is still checked")
+}
+
 @Test func testMissingRequestIDIsTolerated() throws {
     let json = #"{"result":{"type":"agent_list","agents":[]}}"#
     let agents = try HerdrAgentListResponse.decode(Data(json.utf8), requestID: "r1").get()

@@ -4,7 +4,7 @@ import Testing
 
 private func aggregateView(_ paneID: String, _ status: HerdrAgentStatus) -> HerdrAgentView {
     HerdrAgentView(name: paneID, paneID: paneID, workspaceID: "w1", status: status, cwd: nil,
-                   opencodeSessionID: nil)
+                   opencodeSessionID: nil, machine: nil)
 }
 
 /// The herdr side of the merge, built from counts so a case reads as a row.

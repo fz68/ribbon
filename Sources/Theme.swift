@@ -170,5 +170,10 @@ enum Theme {
         /// How often the herdr backend polls `agent.list`. herdr has no
         /// subscription for agent state, so this poll is the only signal.
         static let herdrPollInterval: TimeInterval = 3
+        /// How often the herdr remote backend polls the saved SSH machines. SSH costs
+        /// far more than the local socket, so this is slower than herdrPollInterval.
+        static let herdrRemotePollInterval: TimeInterval = 10
+        /// Bound for one herdr CLI run (catalog, agent list, focus) over SSH.
+        static let herdrRemoteTimeout: TimeInterval = 8
     }
 }

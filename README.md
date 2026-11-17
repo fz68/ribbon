@@ -64,6 +64,10 @@ counts add to the opencode counts, and the precedence stays awaiting, busy, done
 agent that names an opencode session the chip already tracks is dropped, so one session never
 counts twice. The chip is visible while either backend has something to show.
 
+Saved, enabled herdr SSH machines (`herdr machine add`) are mirrored as well: ribbon runs
+`herdr machine list --json` and `herdr --machine <id> agent list` every 10 s and merges those
+agents with the local socket's. Their counts add, and a jump focuses the pane on that machine.
+
 - Dim hollow dot: no session is running. Cyan border and a session-group count: sessions are busy
   (a subagent counts once, with the session that started it). Amber `!N`: a permission or form is
   waiting. Green: a turn just ended (whatever its outcome), for three seconds.
@@ -383,6 +387,11 @@ nor distributed through the App Store.
   agent list is polled every 3 s, so chip changes can trail the terminal by up to that interval.
   Ribbon never sends input to a herdr pane: the only requests it makes are `workspace.focus` and
   `agent.focus`, both on a chip or card jump.
+- Remote herdr machines are read through the `herdr` CLI, which must be reachable at a Homebrew
+  prefix or on `PATH`, and the SSH connection must be non-interactive (keys or a running agent;
+  ribbon has no passphrase prompt). A machine that fails three polls in a row drops its agents
+  until it answers again. The per-attach socket herdr writes under `$TMPDIR` is not an API socket
+  and is deliberately not used.
 - Every chip is 56 pt wide so the row can be used by muscle memory. When the row outgrows the bar
   the chips compress evenly (down to 40 pt) and their names truncate, but they stay equal to each
   other; beyond roughly a dozen workspaces the row can still crowd the right cluster (a

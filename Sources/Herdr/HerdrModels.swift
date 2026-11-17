@@ -184,16 +184,17 @@ struct HerdrAgentListResponse: Decodable {
     ///
     /// Only `result.type == "agent_list"` is a success: the socket carries other
     /// result shapes (`pong`, `agent_info`, ...), and treating one of those as an
-    /// empty list would silently clear the chip.
+    /// empty list would silently clear the chip. A nil `requestID` skips the id
+    /// check, because a one-shot process can only answer its own request.
     static func decode(_ data: Data,
-                       requestID: String) -> Result<[HerdrAgentInfo], HerdrTransportError> {
+                       requestID: String?) -> Result<[HerdrAgentInfo], HerdrTransportError> {
         let response: HerdrAgentListResponse
         do {
             response = try JSONDecoder().decode(HerdrAgentListResponse.self, from: data)
         } catch {
             return .failure(.transport("malformed response"))
         }
-        if let id = response.id, id != requestID {
+        if let requestID, let id = response.id, id != requestID {
             return .failure(.transport("response id mismatch"))
         }
         if let failure = response.error {

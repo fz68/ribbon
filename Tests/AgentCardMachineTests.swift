@@ -252,7 +252,7 @@ private func cardTarget(_ requestID: String = "per_1",
     @Test func testHerdrCardOpensJumpsAndNeverSubmits() {
         let agent = HerdrAgentView(name: "reviewer", paneID: "w1:p4", workspaceID: "w1",
                                    status: .blocked, cwd: "/x/ribbon",
-                                   opencodeSessionID: nil)
+                                   opencodeSessionID: nil, machine: nil)
         let target = AgentCardTarget(sessionID: "w1:p4",
                                      requestID: "w1:p4",
                                      shortName: "reviewer",

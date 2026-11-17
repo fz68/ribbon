@@ -29,22 +29,42 @@ extension TouchBarController {
     /// from a bridge that was already replaced cannot repaint the chip.
     private func startHerdrBridgeIfNeeded() {
         guard AgentConfig.isEnabled, AgentConfig.isHerdrEnabled else { return }
-        guard herdrBridge == nil else { return }
-        let bridge = HerdrAgentBridge(socketPath: HerdrServiceLocator.defaultSocketPath)
-        herdrBridge = bridge
-        bridge.onUpdate = { [weak self, weak bridge] snapshot in
+        if herdrBridge == nil {
+            let bridge = HerdrAgentBridge(socketPath: HerdrServiceLocator.defaultSocketPath)
+            herdrBridge = bridge
+            bridge.onUpdate = { [weak self, weak bridge] snapshot in
+                DispatchQueue.main.async {
+                    guard let self, let bridge, self.herdrBridge === bridge else { return }
+                    self.applyHerdrUpdate(snapshot)
+                }
+            }
+            bridge.onUnhealthy = { [weak self, weak bridge] in
+                DispatchQueue.main.async {
+                    guard let self, let bridge, self.herdrBridge === bridge else { return }
+                    self.applyHerdrUnhealthy()
+                }
+            }
+            bridge.start()
+        }
+        startHerdrRemoteBridgeIfNeeded()
+    }
+
+    /// Starts the SSH-machine half, independent of the local socket.
+    ///
+    /// The same identity guard as the local bridge keeps a snapshot from a
+    /// replaced bridge out of the chip.
+    private func startHerdrRemoteBridgeIfNeeded() {
+        guard AgentConfig.isEnabled, AgentConfig.isHerdrEnabled else { return }
+        guard herdrRemoteBridge == nil else { return }
+        let remote = HerdrRemoteBridge()
+        herdrRemoteBridge = remote
+        remote.onUpdate = { [weak self, weak remote] snapshot in
             DispatchQueue.main.async {
-                guard let self, let bridge, self.herdrBridge === bridge else { return }
-                self.applyHerdrUpdate(snapshot)
+                guard let self, let remote, self.herdrRemoteBridge === remote else { return }
+                self.applyHerdrRemoteUpdate(snapshot)
             }
         }
-        bridge.onUnhealthy = { [weak self, weak bridge] in
-            DispatchQueue.main.async {
-                guard let self, let bridge, self.herdrBridge === bridge else { return }
-                self.applyHerdrUnhealthy()
-            }
-        }
-        bridge.start()
+        remote.start()
     }
 
     /// Stops the herdr watch and drops its contribution.
@@ -52,6 +72,9 @@ extension TouchBarController {
         herdrBridge?.stop()
         herdrBridge = nil
         herdrSnapshot = nil
+        herdrRemoteBridge?.stop()
+        herdrRemoteBridge = nil
+        herdrRemoteSnapshot = nil
         herdrDelta = nil
     }
 
@@ -113,22 +136,34 @@ extension TouchBarController {
         renderMergedAgentChip()
     }
 
-    /// Drops the herdr contribution after a failed poll or a vanished socket.
+    /// Applies one published SSH-machine snapshot. Main thread only.
+    func applyHerdrRemoteUpdate(_ snapshot: HerdrSnapshot) {
+        guard !didShutdown else { return }
+        herdrRemoteSnapshot = snapshot
+        recomputeHerdrDelta()
+        syncAgentCard(with: agentSnapshot, visible: mergedAgentVisible())
+        renderMergedAgentChip()
+    }
+
+    /// Drops the local socket's contribution after a failed poll or a vanished
+    /// socket. The SSH machines keep theirs: the delta is rebuilt from the
+    /// sources that remain.
     func applyHerdrUnhealthy() {
         guard !didShutdown else { return }
         herdrSnapshot = nil
-        herdrDelta = nil
+        recomputeHerdrDelta()
         syncAgentCard(with: agentSnapshot, visible: mergedAgentVisible())
         renderMergedAgentChip()
     }
 
     /// Rebuilds the herdr delta against the latest opencode session set.
     private func recomputeHerdrDelta() {
-        guard let snapshot = herdrSnapshot else {
+        let snapshots = [herdrSnapshot, herdrRemoteSnapshot].compactMap { $0 }
+        guard !snapshots.isEmpty else {
             herdrDelta = nil
             return
         }
-        herdrDelta = HerdrMerge.delta(from: snapshot,
+        herdrDelta = HerdrMerge.delta(from: snapshots,
                                       excludingOpencodeSessionIDs: agentSnapshot?.sessionIDs ?? [])
     }
 
